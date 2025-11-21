@@ -157,14 +157,17 @@ crons = ["0 */6 * * *"]
 
 ### Environment Variables
 
-- **API_KEYS**: Comma-separated list of valid API keys for authentication
+- **API_KEYS**: (Optional) Comma-separated list of static admin keys.
+- **GITHUB_CLIENT_ID**: Client ID from your GitHub OAuth App.
+- **GITHUB_CLIENT_SECRET**: Client Secret from your GitHub OAuth App.
 
 ## 🛡️ Security
 
-- **API Key Authentication**: All short link creation requires a valid API key
-- **CORS Support**: Configured for cross-origin requests
-- **Secure Storage**: URLs are stored in Cloudflare KV with optional TTL
-- **Automatic Cleanup**: Scheduled task runs every 6 hours for housekeeping
+- **OAuth Identity Verification**: Users must authenticate with a GitHub account > 1 year old to generate an API key.
+- **API Key Authentication**: All short link creation requires a valid API key.
+- **CORS Support**: Configured for cross-origin requests.
+- **Secure Storage**: URLs are stored in Cloudflare KV with optional TTL.
+- **Automatic Cleanup**: Scheduled task runs every 6 hours for housekeeping.
 
 ## 🎨 User Interface
 

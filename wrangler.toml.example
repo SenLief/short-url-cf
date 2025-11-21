@@ -8,6 +8,10 @@ binding = "URL_DB"
 id = "YOUR_KV_NAMESPACE_ID"
 preview_id = "YOUR_PREVIEW_KV_NAMESPACE_ID" # Optional, for local dev
 
+[vars]
+GITHUB_CLIENT_ID = "YOUR_GITHUB_CLIENT_ID"
+GITHUB_CLIENT_SECRET = "YOUR_GITHUB_CLIENT_SECRET"
+
 # Scheduled cleanup (runs every 6 hours)
 [triggers]
 crons = ["0 */6 * * *"]

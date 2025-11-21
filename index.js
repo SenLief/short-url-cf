@@ -27,8 +27,15 @@ const html = `
         <form id="shortenForm" class="space-y-4">
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-1">API Key</label>
-                <input type="password" id="apiKey" required placeholder="Enter your API key" 
-                    class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition">
+                <div class="flex gap-2">
+                    <input type="password" id="apiKey" required placeholder="Enter your API key" 
+                        class="flex-1 px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition">
+                    <a href="/auth/github" target="_blank" class="bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded-lg text-sm font-medium transition flex items-center whitespace-nowrap">
+                        <svg class="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 24 24"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
+                        Get Key
+                    </a>
+                </div>
+                <p class="text-xs text-gray-500 mt-1">GitHub account > 1 year old required</p>
             </div>
 
             <div>
@@ -44,9 +51,10 @@ const html = `
             </div>
 
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-1">Expiration (Seconds, Optional)</label>
-                <input type="number" id="expiration" placeholder="3600" 
+                <label class="block text-sm font-medium text-gray-700 mb-1">Expiration (Hours)</label>
+                <input type="number" id="expiration" placeholder="168" value="168"
                     class="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition">
+                <p class="text-xs text-gray-500 mt-1">Default: 7 days. Clear for never.</p>
             </div>
 
             <button type="submit" 
@@ -87,7 +95,7 @@ const html = `
             const apiKey = document.getElementById('apiKey').value;
             const url = document.getElementById('url').value;
             const slug = document.getElementById('slug').value;
-            const expiration = document.getElementById('expiration').value;
+            const expirationHours = document.getElementById('expiration').value;
 
             // Save API key to localStorage
             localStorage.setItem('apiKey', apiKey);
@@ -107,7 +115,7 @@ const html = `
                     body: JSON.stringify({
                         url,
                         slug: slug || undefined,
-                        expirationSeconds: expiration ? parseInt(expiration) : undefined
+                        expirationSeconds: expirationHours ? parseInt(expirationHours) * 3600 : undefined
                     })
                 });
 
@@ -151,10 +159,18 @@ const html = `
 </html>
 `;
 
-function validateApiKey(apiKey, validKeys) {
-    if (!apiKey || !validKeys) return false;
-    const keyList = validKeys.split(',').map(k => k.trim());
-    return keyList.includes(apiKey);
+async function validateApiKey(apiKey, env) {
+    if (!apiKey) return false;
+
+    // 1. Check static keys (legacy/admin)
+    if (env.API_KEYS) {
+        const keyList = env.API_KEYS.split(',').map(k => k.trim());
+        if (keyList.includes(apiKey)) return true;
+    }
+
+    // 2. Check KV for generated keys
+    const keyData = await env.URL_DB.get(`KEY_${apiKey}`);
+    return !!keyData;
 }
 
 async function handleRequest(request, env, ctx) {
@@ -188,6 +204,101 @@ async function handleRequest(request, env, ctx) {
         });
     }
 
+    // GET /auth/github - Redirect to GitHub OAuth
+    if (request.method === "GET" && pathname === "/auth/github") {
+        const clientId = env.GITHUB_CLIENT_ID;
+        if (!clientId) return new Response("GitHub Client ID not configured", { status: 500 });
+
+        const redirectUri = `${url.origin}/auth/github/callback`;
+        const githubAuthUrl = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&scope=read:user`;
+
+        return Response.redirect(githubAuthUrl, 302);
+    }
+
+    // GET /auth/github/callback - Handle OAuth callback
+    if (request.method === "GET" && pathname === "/auth/github/callback") {
+        const code = url.searchParams.get("code");
+        if (!code) return new Response("Missing code", { status: 400 });
+
+        try {
+            // 1. Exchange code for access token
+            const tokenResponse = await fetch("https://github.com/login/oauth/access_token", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": "Cloudflare-Workers-Short-Link"
+                },
+                body: JSON.stringify({
+                    client_id: env.GITHUB_CLIENT_ID,
+                    client_secret: env.GITHUB_CLIENT_SECRET,
+                    code,
+                })
+            });
+
+            const tokenData = await tokenResponse.json();
+            if (tokenData.error) throw new Error(tokenData.error_description);
+
+            const accessToken = tokenData.access_token;
+
+            // 2. Get User Info
+            const userResponse = await fetch("https://api.github.com/user", {
+                headers: {
+                    "Authorization": `Bearer ${accessToken}`,
+                    "User-Agent": "Cloudflare-Workers-Short-Link"
+                }
+            });
+
+            const userData = await userResponse.json();
+
+            // 3. Check Account Age (> 1 year)
+            const createdAt = new Date(userData.created_at);
+            const oneYearAgo = new Date();
+            oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+
+            if (createdAt > oneYearAgo) {
+                return new Response(`
+                    <html>
+                        <body style="font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; background: #f3f4f6;">
+                            <div style="background: white; padding: 2rem; border-radius: 1rem; box-shadow: 0 4px 6px rgba(0,0,0,0.1); max-width: 400px; text-align: center;">
+                                <h1 style="color: #dc2626; margin-bottom: 1rem;">Access Denied</h1>
+                                <p style="color: #4b5563; margin-bottom: 1.5rem;">Sorry, your GitHub account must be at least 1 year old to generate an API key.</p>
+                                <p style="color: #6b7280; font-size: 0.875rem;">Account created: ${createdAt.toLocaleDateString()}</p>
+                            </div>
+                        </body>
+                    </html>
+                `, { headers: { "Content-Type": "text/html" } });
+            }
+
+            // 4. Generate and Store API Key
+            const newApiKey = crypto.randomUUID();
+            await env.URL_DB.put(`KEY_${newApiKey}`, JSON.stringify({
+                githubUser: userData.login,
+                githubId: userData.id,
+                createdAt: new Date().toISOString()
+            }));
+
+            // 5. Return Key to User
+            return new Response(`
+                <html>
+                    <body style="font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; background: #f0f9ff;">
+                        <div style="background: white; padding: 2rem; border-radius: 1rem; box-shadow: 0 4px 6px rgba(0,0,0,0.1); max-width: 500px; text-align: center;">
+                            <h1 style="color: #059669; margin-bottom: 1rem;">Success!</h1>
+                            <p style="color: #4b5563; margin-bottom: 1rem;">Here is your API Key. Please copy it immediately, it will not be shown again.</p>
+                            <div style="background: #f3f4f6; padding: 1rem; border-radius: 0.5rem; font-family: monospace; font-size: 1.25rem; margin-bottom: 1.5rem; word-break: break-all; border: 1px solid #d1d5db;">
+                                ${newApiKey}
+                            </div>
+                            <a href="/" style="background: #2563eb; color: white; text-decoration: none; padding: 0.75rem 1.5rem; border-radius: 0.5rem; font-weight: bold;">Go to App</a>
+                        </div>
+                    </body>
+                </html>
+            `, { headers: { "Content-Type": "text/html" } });
+
+        } catch (e) {
+            return new Response("Auth Error: " + e.message, { status: 500 });
+        }
+    }
+
     // GET /:slug - Redirect to original URL
     if (request.method === "GET" && pathname !== "/") {
         const slug = pathname.slice(1);
@@ -218,7 +329,8 @@ async function handleRequest(request, env, ctx) {
         // 1. Authentication (API Key check)
         const apiKey = request.headers.get("X-API-Key");
 
-        if (!validateApiKey(apiKey, env.API_KEYS)) {
+        const isValid = await validateApiKey(apiKey, env);
+        if (!isValid) {
             return new Response("Unauthorized: Invalid API Key", {
                 status: 401,
                 headers: corsHeaders
