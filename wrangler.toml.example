@@ -1,0 +1,13 @@
+name = "short-link"
+main = "index.js"
+compatibility_date = "2023-10-30"
+
+# KV Namespace binding
+[[kv_namespaces]]
+binding = "URL_DB"
+id = "YOUR_KV_NAMESPACE_ID"
+preview_id = "YOUR_PREVIEW_KV_NAMESPACE_ID" # Optional, for local dev
+
+# Scheduled cleanup (runs every 6 hours)
+[triggers]
+crons = ["0 */6 * * *"]
